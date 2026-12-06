@@ -9,6 +9,8 @@ use Composer\Autoload\ClassLoader;
 use hollodotme\FastCGI\Client;
 use hollodotme\FastCGI\Requests\GetRequest;
 use hollodotme\FastCGI\SocketConnections\UnixDomainSocket;
+use Illuminate\Container\Container;
+use Illuminate\Contracts\Foundation\Application;
 use ReflectionClass;
 use Throwable;
 
@@ -28,6 +30,11 @@ class BrefSubscriber extends BrefEventSubscriber
     private ?string $warmUpPendingFor = null;
 
     private bool $configCachePending = false;
+
+    /**
+     * The root of the Laravel application whose configuration to cache once the handler booted it.
+     */
+    private ?string $configCacheFromHandlerPendingFor = null;
 
     public function beforeStartup(): void
     {
@@ -65,6 +72,13 @@ class BrefSubscriber extends BrefEventSubscriber
             return;
         }
 
+        if ($cacheConfig && self::isFunctionRuntime()) {
+            // The handler (Octane, queues...) boots the application in this process: its
+            // configuration is cached from it, see afterStartup()
+            $this->configCacheFromHandlerPendingFor = $laravelRoot;
+            return;
+        }
+
         if ($cacheConfig) {
             self::cacheConfigWithCli($laravelRoot);
         }
@@ -72,6 +86,14 @@ class BrefSubscriber extends BrefEventSubscriber
 
     public function afterStartup(): void
     {
+        if ($this->configCacheFromHandlerPendingFor !== null) {
+            $laravelRoot = $this->configCacheFromHandlerPendingFor;
+            $this->configCacheFromHandlerPendingFor = null;
+            if (! self::cacheConfigFromHandler()) {
+                self::cacheConfigWithCli($laravelRoot);
+            }
+        }
+
         if ($this->warmUpPendingFor === null) {
             return;
         }
@@ -90,6 +112,47 @@ class BrefSubscriber extends BrefEventSubscriber
         $runtime = $_SERVER['BREF_RUNTIME'] ?? getenv('BREF_RUNTIME');
 
         return in_array($runtime, ['fpm', 'Bref\FpmRuntime\Main'], true);
+    }
+
+    private static function isFunctionRuntime(): bool
+    {
+        $runtime = $_SERVER['BREF_RUNTIME'] ?? getenv('BREF_RUNTIME');
+
+        return in_array($runtime, ['function', 'Bref\\FunctionRuntime\\Main'], true);
+    }
+
+    /**
+     * Caches the configuration of the application that the handler booted.
+     *
+     * With the function runtime, the handler (`OctaneHandler`, `QueueHandler`, or any handler
+     * from Laravel's container) boots the application in the Bref process during the cold start.
+     * Caching its configuration avoids booting Laravel a second time with `artisan config:cache`.
+     * The cache serves the next PHP processes of this environment (`BREF_LOOP_MAX`).
+     *
+     * @return bool false if the handler did not boot Laravel, or if the configuration could not be cached
+     */
+    private static function cacheConfigFromHandler(): bool
+    {
+        $app = Container::getInstance();
+        if (! $app instanceof Application || ! $app->hasBeenBootstrapped()) {
+            return false;
+        }
+        if (! CacheFiles::mustCreate($app->getCachedConfigPath())) {
+            return true;
+        }
+
+        try {
+            CacheFiles::writeConfig($app);
+        } catch (Throwable $e) {
+            fwrite(STDERR, 'Could not cache the Laravel configuration of the handler: ' . $e->getMessage() . "\n");
+            return false;
+        }
+
+        if (!getenv('BREF_LARAVEL_OMIT_INITLOG')) {
+            fwrite(STDERR, "Laravel configuration cached\n");
+        }
+
+        return true;
     }
 
     /**
