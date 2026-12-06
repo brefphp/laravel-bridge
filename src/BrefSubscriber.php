@@ -22,7 +22,12 @@ class BrefSubscriber extends BrefEventSubscriber
      */
     private const FPM_SOCKET = '/tmp/.bref/php-fpm.sock';
 
-    private ?string $configCachePendingFor = null;
+    /**
+     * The root of the Laravel application to boot in PHP-FPM once PHP-FPM has started.
+     */
+    private ?string $warmUpPendingFor = null;
+
+    private bool $configCachePending = false;
 
     public function beforeStartup(): void
     {
@@ -38,47 +43,44 @@ class BrefSubscriber extends BrefEventSubscriber
         putenv("XDG_CONFIG_HOME=$xdgHome");
 
         // @phpstan-ignore-next-line
-        $shouldCache = env('BREF_LARAVEL_CACHE_CONFIG', env('APP_ENV') !== 'local');
+        $shouldCache = (bool) env('BREF_LARAVEL_CACHE_CONFIG', env('APP_ENV') !== 'local');
 
-        if (! $shouldCache) {
-            return;
-        }
+        // Automatically caches the configuration if it was not cached when deploying (only once)
+        $cacheConfig = $shouldCache && self::useCacheInStorage('APP_CONFIG_CACHE', $laravelRoot . '/bootstrap/cache/config.php');
 
-        $defaultConfigCachePath = $laravelRoot . '/bootstrap/cache/config.php';
-
-        if (file_exists($defaultConfigCachePath)) {
-            return;
-        }
-
-        // Move the location of the config cache to `/tmp` (because it is writable)
-        $newConfigCachePath = StorageDirectories::Path . '/bootstrap/cache/config.php';
-
-        // Automatically caches the configuration if it does not exist (only once)
-        if (! file_exists($newConfigCachePath)) {
-            // Set before PHP-FPM starts, so that PHP-FPM inherits it
-            $_SERVER['APP_CONFIG_CACHE'] = $_ENV['APP_CONFIG_CACHE'] = $newConfigCachePath;
-            putenv("APP_CONFIG_CACHE={$newConfigCachePath}");
-
-            if (self::isFpmRuntime()) {
-                // With PHP-FPM, the configuration is cached by PHP-FPM itself once it has started
-                // (see afterStartup()), still during the cold start
-                $this->configCachePendingFor = $laravelRoot;
-                return;
+        if (self::isFpmRuntime()) {
+            // With PHP-FPM, the routes and events are cached at cold start too (by PHP-FPM, see afterStartup()):
+            // without a cache, Laravel registers them at every request
+            // @phpstan-ignore-next-line
+            if ((bool) env('BREF_LARAVEL_CACHE_ROUTES', $shouldCache)) {
+                self::useCacheInStorage('APP_ROUTES_CACHE', $laravelRoot . '/bootstrap/cache/routes-v7.php');
+            }
+            if ($shouldCache) {
+                self::useCacheInStorage('APP_EVENTS_CACHE', $laravelRoot . '/bootstrap/cache/events.php');
             }
 
+            // PHP-FPM boots the application once it has started, still during the cold start
+            $this->warmUpPendingFor = $laravelRoot;
+            $this->configCachePending = $cacheConfig;
+            return;
+        }
+
+        if ($cacheConfig) {
             self::cacheConfigWithCli($laravelRoot);
         }
     }
 
     public function afterStartup(): void
     {
-        if ($this->configCachePendingFor === null) {
+        if ($this->warmUpPendingFor === null) {
             return;
         }
-        $laravelRoot = $this->configCachePendingFor;
-        $this->configCachePendingFor = null;
+        $laravelRoot = $this->warmUpPendingFor;
+        $this->warmUpPendingFor = null;
 
-        if (! self::cacheConfigWithFpm($laravelRoot)) {
+        $configCached = self::warmUpFpm($laravelRoot);
+
+        if ($this->configCachePending && ! $configCached) {
             self::cacheConfigWithCli($laravelRoot);
         }
     }
@@ -88,6 +90,27 @@ class BrefSubscriber extends BrefEventSubscriber
         $runtime = $_SERVER['BREF_RUNTIME'] ?? getenv('BREF_RUNTIME');
 
         return in_array($runtime, ['fpm', 'Bref\FpmRuntime\Main'], true);
+    }
+
+    /**
+     * Points Laravel to a cache file in `/tmp` (because it is writable), unless the application
+     * was deployed with that cache.
+     *
+     * Set before PHP-FPM starts, so that PHP-FPM inherits it.
+     *
+     * @return bool whether the cache must be created
+     */
+    private static function useCacheInStorage(string $variable, string $deployedCachePath): bool
+    {
+        if (file_exists($deployedCachePath)) {
+            return false;
+        }
+
+        $path = StorageDirectories::Path . '/bootstrap/cache/' . basename($deployedCachePath);
+        $_SERVER[$variable] = $_ENV[$variable] = $path;
+        putenv("$variable=$path");
+
+        return ! file_exists($path);
     }
 
     private static function cacheConfigWithCli(string $laravelRoot): void
@@ -103,36 +126,31 @@ class BrefSubscriber extends BrefEventSubscriber
     }
 
     /**
-     * Runs `artisan config:cache` in PHP-FPM rather than with the `php` CLI.
+     * Boots the Laravel application in PHP-FPM, and caches its configuration, routes and events
+     * if needed (see `FpmWarmUp`).
      *
-     * Booting Laravel to cache the configuration compiles hundreds of PHP files. Since PHP 8.4.28
-     * and 8.5.13, opcache no longer shares its file cache between the CLI and PHP-FPM (their system
-     * ID differs), so files compiled by the CLI had to be compiled again by PHP-FPM on the first
-     * request. Running the command in PHP-FPM compiles them once, into PHP-FPM's opcache.
+     * The init phase of a Lambda function runs with a full CPU, the first invocation does not:
+     * compiling the framework into PHP-FPM's opcache now makes the first request much faster.
+     * It must be PHP-FPM: since PHP 8.4.28 and 8.5.13, PHP-FPM does not reuse the opcache file
+     * cache of the `php` CLI (their system ID differs).
      *
-     * @return bool false if it failed and the configuration must be cached with the CLI instead
+     * @return bool whether the configuration was cached, if it had to be
      */
-    private static function cacheConfigWithFpm(string $laravelRoot): bool
+    private static function warmUpFpm(string $laravelRoot): bool
     {
-        if (!getenv('BREF_LARAVEL_OMIT_INITLOG')) {
-            fwrite(STDERR, "Running 'artisan config:cache' in PHP-FPM to cache the Laravel configuration\n");
-        }
-
         try {
-            $request = new GetRequest(__DIR__ . '/fpm-config-cache.php');
+            $request = new GetRequest(__DIR__ . '/fpm-warmup.php');
             $request->setCustomVar('BREF_LARAVEL_ROOT', $laravelRoot);
             $request->setCustomVar('BREF_LARAVEL_AUTOLOADER', dirname((new ReflectionClass(ClassLoader::class))->getFileName(), 2) . '/autoload.php');
-            // Laravel behaves as in `php artisan` (only for this request)
-            $request->setCustomVar('APP_RUNNING_IN_CONSOLE', 'true');
 
             $response = (new Client)->sendRequest(new UnixDomainSocket(self::FPM_SOCKET, 1000, 30000), $request);
         } catch (Throwable $e) {
-            fwrite(STDERR, 'Could not cache the Laravel configuration in PHP-FPM, falling back to the CLI: ' . get_class($e) . ' ' . $e->getMessage() . "\n");
+            fwrite(STDERR, 'Could not boot Laravel in PHP-FPM during the cold start: ' . get_class($e) . ' ' . $e->getMessage() . "\n");
             return false;
         }
 
-        if ($response->getStatusCode() !== 200 || $response->getHeaderLine('X-Bref-Exit-Code') !== '0') {
-            fwrite(STDERR, "Could not cache the Laravel configuration in PHP-FPM (status {$response->getStatusCode()}), falling back to the CLI\n" . $response->getBody() . "\n");
+        if ($response->getStatusCode() !== 200 || $response->getHeaderLine('X-Bref-Config-Cached') === '') {
+            fwrite(STDERR, "Could not boot Laravel in PHP-FPM during the cold start (status {$response->getStatusCode()})\n" . $response->getBody() . "\n");
             return false;
         }
 
@@ -140,6 +158,6 @@ class BrefSubscriber extends BrefEventSubscriber
             fwrite(STDERR, $response->getBody());
         }
 
-        return true;
+        return $response->getHeaderLine('X-Bref-Config-Cached') === '1';
     }
 }

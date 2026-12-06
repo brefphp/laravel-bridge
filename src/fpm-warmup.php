@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 /**
- * Runs `artisan config:cache` inside PHP-FPM.
+ * Boots the Laravel application inside PHP-FPM during the cold start, see `Bref\LaravelBridge\FpmWarmUp`.
  *
- * Executed by PHP-FPM during the cold start, see `Bref\LaravelBridge\BrefSubscriber::cacheConfigWithFpm()`.
+ * Executed by PHP-FPM during the cold start, see `Bref\LaravelBridge\BrefSubscriber::warmUpFpm()`.
  * The parameters come from that FastCGI request, they are not HTTP input: Bref's PHP-FPM only
  * listens on a local Unix socket.
  */
@@ -19,8 +19,7 @@ require $_SERVER['BREF_LARAVEL_AUTOLOADER'];
 
 $app = require $_SERVER['BREF_LARAVEL_ROOT'] . '/bootstrap/app.php';
 
-$kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
-$exitCode = $kernel->call('config:cache');
+[$configCached, $messages] = Bref\LaravelBridge\FpmWarmUp::run($app);
 
-header('X-Bref-Exit-Code: ' . $exitCode);
-echo $kernel->output();
+header('X-Bref-Config-Cached: ' . ($configCached ? '1' : '0'));
+echo 'Laravel booted in PHP-FPM' . ($messages ? ': ' . implode(', ', $messages) : '') . "\n";
