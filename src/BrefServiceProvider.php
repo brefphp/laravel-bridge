@@ -40,6 +40,11 @@ class BrefServiceProvider extends ServiceProvider
     public const TRUSTED_PROXIES = ['0.0.0.0/0', '2000:0:0:0:0:0:0:0/3'];
 
     /**
+     * Seconds, for MySQL, MariaDB and Postgres connections that don't set `PDO::ATTR_TIMEOUT` in their `options`.
+     */
+    public const DATABASE_CONNECT_TIMEOUT = 20;
+
+    /**
      * Set up Bref integration.
      *
      * @return void
@@ -110,8 +115,10 @@ class BrefServiceProvider extends ServiceProvider
 
         $this->registerUploadRoute();
 
+        $this->storeFailedJobs($dispatcher, $queueFailer);
+
         if (config('bref.log_jobs', true)) {
-            $this->enableDetailedJobLogging($dispatcher, $logManager, $queueFailer);
+            $this->enableDetailedJobLogging($dispatcher, $logManager);
         }
 
         if (file_exists('/proc/1/fd/1')) {
@@ -161,11 +168,29 @@ class BrefServiceProvider extends ServiceProvider
         }
     }
 
-    private function enableDetailedJobLogging(
-        Dispatcher $dispatcher,
-        LogManager $logManager,
-        FailedJobProviderInterface $queueFailer
-    ): void {
+    /**
+     * Laravel stores failed jobs in `queue:work` only, which the SQS handler doesn't use.
+     */
+    private function storeFailedJobs(Dispatcher $dispatcher, FailedJobProviderInterface $queueFailer): void
+    {
+        $dispatcher->listen(function (JobFailed $event) use ($queueFailer) {
+            try {
+                $queueFailer->log(
+                    $event->connectionName,
+                    $event->job->getQueue(),
+                    $event->job->getRawBody(),
+                    $event->exception
+                );
+            } catch (Throwable $e) {
+                // Report the error instead of throwing it: a thrown exception would replace
+                // the job's own exception, which would then never be reported.
+                $this->app->make(ExceptionHandler::class)->report($e);
+            }
+        });
+    }
+
+    private function enableDetailedJobLogging(Dispatcher $dispatcher, LogManager $logManager): void
+    {
         $dispatcher->listen(
             fn (JobProcessing $event) => $logManager->info(
                 "Processing job {$event->job->getJobId()}",
@@ -186,21 +211,6 @@ class BrefServiceProvider extends ServiceProvider
                 ['name' => $event->job->resolveName()]
             )
         );
-
-        $dispatcher->listen(function (JobFailed $event) use ($queueFailer) {
-            try {
-                $queueFailer->log(
-                    $event->connectionName,
-                    $event->job->getQueue(),
-                    $event->job->getRawBody(),
-                    $event->exception
-                );
-            } catch (Throwable $e) {
-                // Report the error instead of throwing it: a thrown exception would replace
-                // the job's own exception, which would then never be reported.
-                $this->app->make(ExceptionHandler::class)->report($e);
-            }
-        });
     }
 
     /**
@@ -245,6 +255,29 @@ class BrefServiceProvider extends ServiceProvider
 
         if (Config::get('logging.channels.emergency.path') === $defaultEmergencyLogPath) {
             Config::set('logging.channels.emergency', Config::get('logging.channels.stderr'));
+        }
+
+        $this->setDatabaseConnectTimeout();
+    }
+
+    /**
+     * Connecting to an unreachable database (e.g. RDS from outside its VPC) waits for about 2 minutes by default:
+     * the Lambda invocation times out without any error. Fail with a connection error instead.
+     */
+    private function setDatabaseConnectTimeout(): void
+    {
+        foreach (Config::get('database.connections', []) as $name => $connection) {
+            if (! in_array($connection['driver'] ?? null, ['mysql', 'mariadb', 'pgsql'], true)) {
+                continue;
+            }
+            if (isset($connection['options'][\PDO::ATTR_TIMEOUT])) {
+                continue;
+            }
+
+            Config::set("database.connections.$name.options", ($connection['options'] ?? []) + [
+                // Postgres also includes the authentication: this stays above the ~15 seconds an Aurora Serverless v2 database takes to resume
+                \PDO::ATTR_TIMEOUT => self::DATABASE_CONNECT_TIMEOUT,
+            ]);
         }
     }
 

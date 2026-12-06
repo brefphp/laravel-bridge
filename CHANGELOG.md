@@ -5,10 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+* On Lambda, MySQL, MariaDB and PostgreSQL connections give up connecting after 20 seconds (`PDO::ATTR_TIMEOUT`), unless their `options` set `PDO::ATTR_TIMEOUT`. An unreachable database (for example RDS outside the function's VPC) now throws a connection error instead of waiting about 2 minutes and making the Lambda invocation time out. With PostgreSQL, the 20 seconds include the authentication.
+* Bref 4 is now required (`bref/bref: ^4.0`).
+* Octane: streamed responses and files (`response()->stream()`, `response()->download()`) are sent to the client as Laravel produces them, with Function URLs in `RESPONSE_STREAM` mode and REST APIs in `STREAM` mode. Other invokers get the whole response at once.
+* Octane: the client gets the response before Octane's terminate work runs (`defer()`, terminating callbacks, jobs dispatched with `afterResponse()`).
+* Octane: what the application prints (`echo`, `dump()`) is now written before the content of the response, like with PHP-FPM and Octane's other servers. It was discarded. It is still discarded for streamed responses and files.
+* Octane: an exception thrown after the response started (e.g. in the callback of a streamed response) is now reported as a failed Lambda invocation. When no part of the response was sent (the invoker does not stream the response), the client gets the error page instead.
+
 ### Removed
 * `Bref\LaravelBridge\Http\HttpHandler` (the Laravel kernel run without Octane, undocumented): use PHP-FPM or Octane. It could not send streamed responses or files (`response()->stream()`, `response()->download()`).
 
 ### Fixed
+* Failed jobs are stored again (e.g. in the `failed_jobs` table) when `bref.log_jobs` is `false`.
+* A queued job that ran past its timeout was failed with `MaxAttemptsExceededException` ("has been attempted too many times"), even on its first attempt. Like Laravel's own worker, it is now failed with `TimeoutExceededException` ("has timed out"), which extends it.
 * Laravel cold starts with PHP-FPM were about 430 ms slower on PHP 8.4.28 and 8.5.13 and up: since these versions, PHP-FPM can no longer reuse the opcache file cache written by `php artisan config:cache`, which Bref runs during the cold start, and compiled the whole framework again on the first request. With PHP-FPM, the configuration is now cached by PHP-FPM itself during the cold start.
 
 ## [v3.1.7]
