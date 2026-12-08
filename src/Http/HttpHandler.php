@@ -6,6 +6,8 @@ use Bref\LaravelBridge\MaintenanceMode;
 
 use Illuminate\Http\Request;
 use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Throwable;
 
 use Bref\Context\Context;
 use Bref\Event\Http\HttpResponse;
@@ -49,7 +51,13 @@ class HttpHandler extends BrefHttpHandler
         }
 
         // Sent before Laravel terminates, like public/index.php does
-        $bufferedResponse = ResponseBuffer::buffer($response);
+        try {
+            $bufferedResponse = ResponseBuffer::buffer($response);
+        } catch (Throwable $e) {
+            $exceptionHandler = $this->kernel->getApplication()->make(ExceptionHandler::class);
+            $exceptionHandler->report($e);
+            $bufferedResponse = $exceptionHandler->render($request, $e);
+        }
 
         $this->kernel->terminate($request, $response);
 

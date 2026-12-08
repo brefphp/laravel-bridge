@@ -10,6 +10,7 @@ use Bref\Event\Http\HttpResponse;
 use Bref\LaravelBridge\Http\HttpHandler;
 use Bref\LaravelBridge\Tests\TestCase;
 use Illuminate\Contracts\Http\Kernel;
+use RuntimeException;
 
 class HttpHandlerTest extends TestCase
 {
@@ -49,6 +50,19 @@ class HttpHandlerTest extends TestCase
         $this->app['router']->get('/file', fn () => response()->file(__FILE__));
 
         $this->assertSame(file_get_contents(__FILE__), $this->handle('/file')->toApiGatewayFormatV2()['body']);
+    }
+
+    public function testExceptionsInStreamedResponsesGiveTheErrorPage(): void
+    {
+        $this->app['router']->get('/stream', fn () => response()->stream(function () {
+            echo 'Hello';
+            throw new RuntimeException('Failure in the middle');
+        }));
+
+        $response = $this->handle('/stream')->toApiGatewayFormatV2();
+
+        $this->assertSame(500, $response['statusCode']);
+        $this->assertStringNotContainsString('Hello', $response['body']);
     }
 
     private function handle(string $path): HttpResponse
