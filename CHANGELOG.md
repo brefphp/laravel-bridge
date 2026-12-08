@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 * Failed jobs are stored again (e.g. in the `failed_jobs` table) when `bref.log_jobs` is `false`.
 * A queued job that ran past its timeout was failed with `MaxAttemptsExceededException` ("has been attempted too many times"), even on its first attempt. Like Laravel's own worker, it is now failed with `TimeoutExceededException` ("has timed out"), which extends it.
+* The Octane handler and `Bref\LaravelBridge\Http\HttpHandler` sent an empty body for streamed responses (`response()->stream()`, `streamJson()`, `streamDownload()`), and `HttpHandler` for files too (`response()->file()`, `download()`). Their content is now sent, whole, when the response ends. When a streamed response throws an exception, the client gets the error page.
 
 ## [v3.1.7]
 ### Security
