@@ -4,6 +4,7 @@ namespace Bref\LaravelBridge\Octane;
 
 use Throwable;
 
+use Bref\LaravelBridge\Http\ResponseBuffer;
 use Laravel\Octane\Worker;
 use Laravel\Octane\RequestContext;
 use Laravel\Octane\OctaneResponse;
@@ -79,7 +80,9 @@ class OctaneClient implements Client
      */
     public function respond(RequestContext $context, OctaneResponse $response): void
     {
-        $this->response = $response;
+        // Produce the content of streamed responses and files now: the application still handles the request,
+        // and Octane renders the error page if it fails
+        $this->response = new OctaneResponse(ResponseBuffer::buffer($response->response), $response->outputBuffer);
     }
 
     /**

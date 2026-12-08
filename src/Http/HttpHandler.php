@@ -48,14 +48,17 @@ class HttpHandler extends BrefHttpHandler
             $response = $this->kernel->handle($request);
         }
 
+        // Sent before Laravel terminates, like public/index.php does
+        $bufferedResponse = ResponseBuffer::buffer($response);
+
         $this->kernel->terminate($request, $response);
 
-        $response->prepare($request);
+        $bufferedResponse->prepare($request);
 
         return new HttpResponse(
-            $response->getContent(),
-            $response->headers->all(),
-            $response->getStatusCode()
+            $bufferedResponse->getContent(),
+            $bufferedResponse->headers->all(),
+            $bufferedResponse->getStatusCode()
         );
     }
 }
