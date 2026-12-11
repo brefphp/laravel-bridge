@@ -19,16 +19,22 @@ class Worker extends LaravelWorker
 
         pcntl_async_signals(true);
 
-        pcntl_signal(SIGALRM, function () use ($job) {
-            // The job timed out: fail it with Laravel's timeout exception, not "attempted too many times"
-            // (TimeoutExceededException exists since Laravel 10.20)
-            $this->markJobAsFailedIfItShouldFailOnTimeout(
-                $job->getConnectionName(),
-                $job,
-                class_exists(TimeoutExceededException::class)
-                    ? TimeoutExceededException::forJob($job)
-                    : $this->maxAttemptsExceededException($job),
-            );
+        pcntl_signal(SIGALRM, function () use ($job, $options) {
+            // The job timed out: like Laravel's worker, fail it if it used its last attempt (or if it
+            // fails on timeout), with Laravel's timeout exception (since Laravel 10.20)
+            $e = class_exists(TimeoutExceededException::class)
+                ? TimeoutExceededException::forJob($job)
+                : $this->maxAttemptsExceededException($job);
+            $this->markJobAsFailedIfWillExceedMaxAttempts($job->getConnectionName(), $job, (int) $options->maxTries, $e);
+            $this->markJobAsFailedIfWillExceedMaxExceptions($job->getConnectionName(), $job, $e);
+            $this->markJobAsFailedIfItShouldFailOnTimeout($job->getConnectionName(), $job, $e);
+
+            // Otherwise retry it after its backoff. Laravel's worker lets the queue deliver it again,
+            // but SQS would only do it after the visibility timeout, and would count it as a crash
+            // (the message goes to the dead letter queue after a few receives)
+            if (! $job->hasFailed() && ! $job->isDeleted()) {
+                $job->release($this->calculateBackoff($job, $options));
+            }
 
             // exit so that PHP will shutdown and close DB connections etc.
             exit(1);

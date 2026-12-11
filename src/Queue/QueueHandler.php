@@ -71,7 +71,8 @@ class QueueHandler extends SqsHandler
                 $this->gatherWorkerOptions($timeout),
             );
 
-            if (! $job->hasFailed() && ! $job->isDeleted()) {
+            // A released job was already deleted, and sent again to the queue
+            if (! $job->hasFailed() && ! $job->isDeleted() && ! $job->isReleased()) {
                 $job->delete();
             }
         }
@@ -105,11 +106,11 @@ class QueueHandler extends SqsHandler
     protected function gatherWorkerOptions(int $timeout): WorkerOptions
     {
         $options = [
-            0, // backoff
+            $this->backoff(), // backoff
             512, // memory
             $timeout, // timeout
             0, // sleep
-            3, // maxTries
+            $this->maxTries(), // maxTries
             false, // force
             false, // stopWhenEmpty
             0, // maxJobs
@@ -121,6 +122,27 @@ class QueueHandler extends SqsHandler
         }
 
         return new WorkerOptions(...$options);
+    }
+
+    /**
+     * The attempts of the jobs that do not set `$tries`: `BREF_QUEUE_TRIES`, 3 by default.
+     */
+    protected function maxTries(): int
+    {
+        $tries = getenv('BREF_QUEUE_TRIES');
+
+        return $tries === false || $tries === '' ? 3 : (int) $tries;
+    }
+
+    /**
+     * The seconds to wait before retrying the jobs that do not set `$backoff`: `BREF_QUEUE_BACKOFF`,
+     * like `queue:work --backoff` (e.g. `10,60`), 0 by default.
+     */
+    protected function backoff(): string
+    {
+        $backoff = getenv('BREF_QUEUE_BACKOFF');
+
+        return $backoff === false || $backoff === '' ? '0' : $backoff;
     }
 
     /**
