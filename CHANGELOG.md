@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `BREF_QUEUE_TRIES` and `BREF_QUEUE_BACKOFF` environment variables: the attempts and the backoff of the queued jobs that do not set `$tries` or `$backoff`, like `queue:work --tries` and `--backoff` (e.g. `BREF_QUEUE_BACKOFF=10,60`). Set them on the worker function. Defaults are unchanged: 3 attempts, no backoff.
 
 ### Changed
+* PHP 8.3 or later is now required, like Bref 4.
 * Laravel 11 or later is now required (Laravel 10 no longer receives security fixes), with Laravel Octane 2.
 * A queued job that runs past its timeout is now retried like a job that throws an exception: it is sent again to the queue after its backoff, and fails (e.g. into the `failed_jobs` table) on its last attempt. It was only failed with `$failOnTimeout`: otherwise SQS delivered it again after the visibility timeout of the queue, and moved it to the dead letter queue after a few timeouts, without failing it.
 * On Lambda, MySQL, MariaDB and PostgreSQL connections give up connecting after 20 seconds (`PDO::ATTR_TIMEOUT`), unless their `options` set `PDO::ATTR_TIMEOUT`. An unreachable database (for example RDS outside the function's VPC) now throws a connection error instead of waiting about 2 minutes and making the Lambda invocation time out. With PostgreSQL, the 20 seconds include the authentication.
