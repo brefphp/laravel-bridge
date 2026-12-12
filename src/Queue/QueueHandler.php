@@ -11,6 +11,8 @@ use Bref\Event\Sqs\SqsEvent;
 use Bref\Event\Sqs\SqsHandler;
 use Bref\Event\Sqs\SqsRecord;
 
+use Illuminate\Database\DatabaseManager;
+use Illuminate\Log\LogManager;
 use Illuminate\Queue\SqsQueue;
 use Illuminate\Queue\QueueManager;
 use Illuminate\Queue\WorkerOptions;
@@ -105,23 +107,16 @@ class QueueHandler extends SqsHandler
      */
     protected function gatherWorkerOptions(int $timeout): WorkerOptions
     {
-        $options = [
-            $this->backoff(), // backoff
-            512, // memory
-            $timeout, // timeout
-            0, // sleep
-            $this->maxTries(), // maxTries
-            false, // force
-            false, // stopWhenEmpty
-            0, // maxJobs
-            0, // maxTime
-        ];
-
-        if (property_exists(WorkerOptions::class, 'name')) {
-            $options = array_merge(['default'], $options);
-        }
-
-        return new WorkerOptions(...$options);
+        return new WorkerOptions(
+            // A list of seconds like `queue:work --backoff=10,60`: Laravel's docblock says int|int[], but
+            // the worker reads a comma-separated string (`calculateBackoff()`), like `queue:work` passes it
+            // @phpstan-ignore argument.type
+            backoff: $this->backoff(),
+            memory: 512,
+            timeout: $timeout,
+            sleep: 0,
+            maxTries: $this->maxTries(),
+        );
     }
 
     /**
@@ -158,22 +153,13 @@ class QueueHandler extends SqsHandler
      */
     private function resetLaravel(): void
     {
-        // @phpstan-ignore-next-line
-        if (method_exists($this->container['log'], 'flushSharedContext')) {
-            $this->container['log']->flushSharedContext();
-        }
+        $log = $this->container->make(LogManager::class);
+        $log->flushSharedContext();
+        $log->withoutContext();
 
-        // @phpstan-ignore-next-line
-        if (method_exists($this->container['log'], 'withoutContext')) {
-            $this->container['log']->withoutContext();
-        }
-
-        // @phpstan-ignore-next-line
-        if (method_exists($this->container['db'], 'getConnections')) {
-            foreach ($this->container['db']->getConnections() as $connection) {
-                $connection->resetTotalQueryDuration();
-                $connection->allowQueryDurationHandlersToRunAgain();
-            }
+        foreach ($this->container->make(DatabaseManager::class)->getConnections() as $connection) {
+            $connection->resetTotalQueryDuration();
+            $connection->allowQueryDurationHandlersToRunAgain();
         }
 
         $this->container->forgetScopedInstances();

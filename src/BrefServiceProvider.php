@@ -358,7 +358,7 @@ class BrefServiceProvider extends ServiceProvider
             }
         }
 
-        // Laravel 10 can't insert a global middleware after another one
+        // TrustProxies is not a global middleware of the application
         $kernel->pushMiddleware(Http\Middleware\IgnoreForwardedHostOnCustomDomains::class);
     }
 }

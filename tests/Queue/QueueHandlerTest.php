@@ -6,7 +6,6 @@ namespace Bref\LaravelBridge\Tests\Queue;
 
 use Aws\CommandInterface;
 use Illuminate\Log\Events\MessageLogged;
-use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Facades\Event;
 
@@ -60,10 +59,7 @@ class QueueHandlerTest extends QueueTestCase
         pcntl_waitpid($pid, $status);
 
         $this->assertSame(1, pcntl_wexitstatus($status));
-        $expected = class_exists(TimeoutExceededException::class)
-            ? TimeoutExceededException::class
-            : MaxAttemptsExceededException::class;
-        $this->assertSame($expected, file_get_contents($failureFile));
+        $this->assertSame(TimeoutExceededException::class, file_get_contents($failureFile));
         unlink($failureFile);
     }
 
@@ -113,10 +109,7 @@ class QueueHandlerTest extends QueueTestCase
         [$exitCode, $commands] = $this->runJobInChildProcess(new RetriedJob($failureFile, timesOut: true));
 
         $this->assertSame(1, $exitCode);
-        $expected = class_exists(TimeoutExceededException::class)
-            ? TimeoutExceededException::class
-            : MaxAttemptsExceededException::class;
-        $this->assertSame($expected, file_get_contents($failureFile));
+        $this->assertSame(TimeoutExceededException::class, file_get_contents($failureFile));
         $this->assertSame(['DeleteMessage'], array_column($commands, 'name'));
         unlink($failureFile);
     }

@@ -6,7 +6,6 @@ use Illuminate\Contracts\Queue\Job;
 use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Queue\Worker as LaravelWorker;
-use Throwable;
 
 class Worker extends LaravelWorker
 {
@@ -21,10 +20,8 @@ class Worker extends LaravelWorker
 
         pcntl_signal(SIGALRM, function () use ($job, $options) {
             // The job timed out: like Laravel's worker, fail it if it used its last attempt (or if it
-            // fails on timeout), with Laravel's timeout exception (since Laravel 10.20)
-            $e = class_exists(TimeoutExceededException::class)
-                ? TimeoutExceededException::forJob($job)
-                : $this->maxAttemptsExceededException($job);
+            // fails on timeout), with Laravel's timeout exception
+            $e = TimeoutExceededException::forJob($job);
             $this->markJobAsFailedIfWillExceedMaxAttempts($job->getConnectionName(), $job, (int) $options->maxTries, $e);
             $this->markJobAsFailedIfWillExceedMaxExceptions($job->getConnectionName(), $job, $e);
             $this->markJobAsFailedIfItShouldFailOnTimeout($job->getConnectionName(), $job, $e);
@@ -47,20 +44,5 @@ class Worker extends LaravelWorker
         $this->runJob($job, $connectionName, $options);
 
         pcntl_alarm(0); // cancel the previous alarm
-    }
-
-    /**
-     * Mark the given job as failed if it should fail on timeouts.
-     *
-     * @param  string  $connectionName
-     * @param  \Illuminate\Contracts\Queue\Job  $job
-     * @param  \Throwable  $e
-     * @return void
-     */
-    protected function markJobAsFailedIfItShouldFailOnTimeout($connectionName, $job, Throwable $e)
-    {
-        if (method_exists($job, 'shouldFailOnTimeout') ? $job->shouldFailOnTimeout() : true) {
-            $this->failJob($job, $e);
-        }
     }
 }

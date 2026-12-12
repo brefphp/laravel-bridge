@@ -35,11 +35,8 @@ class OctaneHandlerTest extends TestCase
     protected function tearDown(): void
     {
         unset($_SERVER['APP_KEY']);
-        // The application booted by the handler registers its error handlers and output buffers.
-        // flushState() exists since Laravel 11; older versions run on PHPUnit versions that do not check the handlers.
-        if (method_exists(HandleExceptions::class, 'flushState')) {
-            HandleExceptions::flushState($this);
-        }
+        // The application booted by the handler registers its error handlers and output buffers
+        HandleExceptions::flushState($this);
         while (ob_get_level() > $this->outputBufferLevel) {
             ob_end_clean();
         }
