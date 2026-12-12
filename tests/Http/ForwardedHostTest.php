@@ -23,12 +23,6 @@ class ForwardedHostTest extends TestCase
 
         parent::setUp();
 
-        // Laravel 10 applications add it in their own HTTP kernel
-        $kernel = $this->app->make(Kernel::class);
-        if (! $kernel->hasMiddleware(TrustProxies::class)) {
-            $kernel->prependMiddleware(TrustProxies::class);
-        }
-
         Route::get('/url', fn () => url('/path'));
     }
 
@@ -36,9 +30,7 @@ class ForwardedHostTest extends TestCase
     {
         unset($_SERVER['LAMBDA_TASK_ROOT']);
 
-        if (method_exists(TrustProxies::class, 'flushState')) {
-            TrustProxies::flushState();
-        }
+        TrustProxies::flushState();
 
         parent::tearDown();
     }
@@ -79,10 +71,6 @@ class ForwardedHostTest extends TestCase
 
     public function testTheForwardedHeaderIsIgnoredOnACustomDomain(): void
     {
-        if (! method_exists(TrustProxies::class, 'withHeaders')) {
-            $this->markTestSkipped('TrustProxies::withHeaders() was added in Laravel 11');
-        }
-
         TrustProxies::withHeaders(Request::HEADER_FORWARDED);
 
         $this->assertSame('https://app.example.com/path', $this->url('app.example.com', 'https', ['HTTP_FORWARDED' => 'host=attacker.example;proto=https']));
@@ -98,9 +86,6 @@ class ForwardedHostTest extends TestCase
     public function testTheMiddlewareRunsRightAfterTrustProxies(): void
     {
         $kernel = $this->app->make(Kernel::class);
-        if (! method_exists($kernel, 'setGlobalMiddleware')) {
-            $this->markTestSkipped('The global middleware can only be reordered since Laravel 11');
-        }
 
         $middleware = $kernel->getGlobalMiddleware();
         $position = array_search(TrustProxies::class, $middleware, true);
@@ -128,10 +113,6 @@ class ForwardedHostTest extends TestCase
 
     public function testTheHeadersAreUsedWhenTheApplicationTrustsProxies(): void
     {
-        if (! method_exists(TrustProxies::class, 'at')) {
-            $this->markTestSkipped('TrustProxies::at() was added in Laravel 11');
-        }
-
         TrustProxies::at('*');
 
         $this->assertSame('https://cdn.example.org/prefix/path', $this->url('app.example.com'));
@@ -139,10 +120,6 @@ class ForwardedHostTest extends TestCase
 
     public function testChoosingTheTrustedHeadersAloneDoesNotTrustTheHost(): void
     {
-        if (! method_exists(TrustProxies::class, 'withHeaders')) {
-            $this->markTestSkipped('TrustProxies::withHeaders() was added in Laravel 11');
-        }
-
         TrustProxies::withHeaders(Request::HEADER_X_FORWARDED_FOR | Request::HEADER_X_FORWARDED_HOST | Request::HEADER_X_FORWARDED_PROTO | Request::HEADER_X_FORWARDED_PREFIX);
 
         $this->assertSame('https://app.example.com/path', $this->url('app.example.com'));
