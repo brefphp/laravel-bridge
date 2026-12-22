@@ -52,7 +52,8 @@ class BrefSubscriber extends BrefEventSubscriber
                 $outputDestination = '1>&2';
             }
 
-            passthru("php $laravelRoot/artisan config:cache {$outputDestination}");
+            // Part of the cold start, not a command of the application: APM extensions must not report it
+            passthru("php -d tideways.auto_start=0 $laravelRoot/artisan config:cache {$outputDestination}");
         }
     }
 }

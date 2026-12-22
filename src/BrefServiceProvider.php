@@ -28,8 +28,10 @@ use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Failed\FailedJobProviderInterface;
+use Illuminate\Routing\Events\RouteMatched;
 
 use Throwable;
+use Tideways\Profiler;
 
 class BrefServiceProvider extends ServiceProvider
 {
@@ -117,6 +119,8 @@ class BrefServiceProvider extends ServiceProvider
 
         $this->storeFailedJobs($dispatcher, $queueFailer);
 
+        $this->nameTidewaysTransactions($dispatcher);
+
         if (config('bref.log_jobs', true)) {
             $this->enableDetailedJobLogging($dispatcher, $logManager);
         }
@@ -187,6 +191,32 @@ class BrefServiceProvider extends ServiceProvider
                 $this->app->make(ExceptionHandler::class)->report($e);
             }
         });
+    }
+
+    /**
+     * Tideways names transactions from the controller with PHP-FPM, but not with Bref's Octane handler and
+     * queue handler, where Bref starts a transaction for each invocation: name them from the route and the job.
+     */
+    private function nameTidewaysTransactions(Dispatcher $dispatcher): void
+    {
+        if (! class_exists(Profiler::class, false) || ! isset($_SERVER['LAMBDA_TASK_ROOT'])) {
+            return;
+        }
+
+        $dispatcher->listen(
+            fn (JobProcessing $event) => Profiler::setTransactionName($event->job->resolveName())
+        );
+
+        if (getenv('_HANDLER') === Http\OctaneHandler::class) {
+            $dispatcher->listen(function (RouteMatched $event): void {
+                $action = $event->route->getActionName();
+                // Like Tideways with PHP-FPM: `App\Http\Controllers\UserController::show`
+                // Closures are named after the route: `GET users/{user}`
+                Profiler::setTransactionName($action === 'Closure'
+                    ? implode('|', $event->route->methods()) . ' ' . $event->route->uri()
+                    : str_replace('@', '::', $action));
+            });
+        }
     }
 
     private function enableDetailedJobLogging(Dispatcher $dispatcher, LogManager $logManager): void
