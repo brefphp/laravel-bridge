@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Security
+* A client could choose the IP address returned by `$request->ip()` by sending an `X-Forwarded-For` header, for example to bypass Laravel's login rate limiting or an IP allowlist. When Bref's default trusted proxies apply, `X-Forwarded-For` is now replaced with the client IP address that AWS provides, with and without CloudFront. One case remains: behind CloudFront, anyone who knows the AWS domain of an application can still choose their IP address by calling that domain directly.
+* If another proxy (e.g. Cloudflare) calls a custom domain on API Gateway, `$request->ip()` now returns the IP address of that proxy, because anyone can call API Gateway and pretend to be the proxy: configure your trusted proxies. Applications that configure their trusted proxies themselves are not affected by this change: with a list that includes every IP address, clients can still choose their IP address.
+
 ### Fixed
 * Failed jobs are stored again (e.g. in the `failed_jobs` table) when `bref.log_jobs` is `false`.
 * A queued job that ran past its timeout was failed with `MaxAttemptsExceededException` ("has been attempted too many times"), even on its first attempt. Like Laravel's own worker, it is now failed with `TimeoutExceededException` ("has timed out"), which extends it.
