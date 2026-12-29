@@ -47,33 +47,37 @@ class UseVerifiedClientIp
             return null;
         }
 
-        $host = preg_replace('/:\d+$/', '', (string) $request->headers->get('Host'));
-        $cloudFrontHops = substr_count((string) $request->headers->get('Via'), '(CloudFront)');
-
         // CloudFront distributions (e.g. created by Lift) call the application on its AWS domain.
         // On any other domain, a client could pretend to be CloudFront.
-        if ($cloudFrontHops === 0 || preg_match('/\.(amazonaws\.com|on\.aws)$/iD', (string) $host) !== 1) {
-            return $sourceIp;
-        }
+        $host = preg_replace('/:\d+$/', '', (string) $request->headers->get('Host'));
+        $cloudFrontHops = substr_count((string) $request->headers->get('Via'), '(CloudFront)');
+        $viewerAddress = $request->headers->get('CloudFront-Viewer-Address');
 
-        // Behind CloudFront, Function URLs drop the address that CloudFront adds to a forged X-Forwarded-For
-        if (preg_match('/\.on\.aws$/iD', (string) $host) === 1) {
+        // The source IP of API Gateway is the client, even behind CloudFront. But the one of Function URLs is CloudFront,
+        // and they drop the address that CloudFront adds to a forged X-Forwarded-For.
+        if ($cloudFrontHops > 0 && preg_match('/\.on\.aws$/iD', (string) $host) === 1) {
             // Format: "<ip>:<port>", also for IPv6
-            $viewerIp = preg_replace('/:\d+$/D', '', (string) $request->headers->get('CloudFront-Viewer-Address'));
+            $viewerIp = preg_replace('/:\d+$/D', '', (string) $viewerAddress);
 
-            // Without that header, the source IP is CloudFront's: keep X-Forwarded-For as it is
+            // Without that header, the only other address is CloudFront's: keep X-Forwarded-For as it is
             return filter_var($viewerIp, FILTER_VALIDATE_IP) ? $viewerIp : null;
         }
 
-        // API Gateway: "<sent by the client>, <client>, <CloudFront>"
-        $addresses = array_map('trim', explode(',', (string) $request->headers->get('X-Forwarded-For')));
-        $position = array_search($sourceIp, array_reverse($addresses, true), true);
+        // Edge-optimized REST APIs have their own CloudFront: behind another one, the source IP is that other CloudFront.
+        // X-Forwarded-For is then "<sent by the client>, <client>, <source IP>, <CloudFront of the API>".
+        // They never receive CloudFront-Viewer-Address, unlike regional APIs behind CloudFront.
+        if (
+            $cloudFrontHops > 1
+            && $viewerAddress === null
+            && isset($context['identity'])
+            && preg_match('/\.amazonaws\.com$/iD', (string) $host) === 1
+        ) {
+            $addresses = array_map('trim', explode(',', (string) $request->headers->get('X-Forwarded-For')));
+            $client = array_slice($addresses, -3, 1)[0];
 
-        // The source IP is either the client or CloudFront. Each address after it was added for a CloudFront hop:
-        // when there are more hops than that, one of them is the source IP, and the client is just before.
-        // (edge-optimized REST APIs have a CloudFront hop of their own, even without a distribution in front)
-        if (is_int($position) && $position > 0 && $cloudFrontHops > count($addresses) - 1 - $position) {
-            $sourceIp = $addresses[$position - 1];
+            if (count($addresses) >= 3 && $addresses[count($addresses) - 2] === $sourceIp && filter_var($client, FILTER_VALIDATE_IP)) {
+                return $client;
+            }
         }
 
         return $sourceIp;

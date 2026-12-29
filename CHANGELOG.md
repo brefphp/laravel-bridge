@@ -6,8 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Security
-* A client could choose the IP address returned by `$request->ip()` by sending an `X-Forwarded-For` header, for example to bypass Laravel's login rate limiting or an IP allowlist. When Bref's default trusted proxies apply, `X-Forwarded-For` is now replaced with the client IP address that AWS provides, with and without CloudFront. One case remains: behind CloudFront, anyone who knows the AWS domain of an application can still choose their IP address by calling that domain directly.
-* If another proxy (e.g. Cloudflare) calls a custom domain on API Gateway, `$request->ip()` now returns the IP address of that proxy, because anyone can call API Gateway and pretend to be the proxy: configure your trusted proxies. Applications that configure their trusted proxies themselves are not affected by this change: with a list that includes every IP address, clients can still choose their IP address.
+* A client could choose the IP address returned by `$request->ip()` by sending an `X-Forwarded-For` header, for example to bypass Laravel's login rate limiting or an IP allowlist. When Bref's default trusted proxies apply, `X-Forwarded-For` is now replaced with the client IP address that AWS provides, with and without CloudFront. On Function URLs and edge-optimized REST APIs, anyone who calls the AWS domain of the application directly, instead of CloudFront, can still choose their IP address. If your CloudFront distribution calls a Function URL, it must forward the `CloudFront-Viewer-Address` header (the `AllViewerExceptHostHeader` policy does). On Laravel 10, the global middleware of the application still sees the original header.
+* If another proxy (e.g. Cloudflare) calls API Gateway or a Function URL, `$request->ip()` now returns the IP address of that proxy, because anyone can pretend to be the proxy: configure your trusted proxies.
+* Applications that configure their trusted proxies themselves are not affected by this change. If they trust every IP address, clients can still choose their IP address.
 
 ### Fixed
 * Failed jobs are stored again (e.g. in the `failed_jobs` table) when `bref.log_jobs` is `false`.

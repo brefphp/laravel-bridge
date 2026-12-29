@@ -24,7 +24,7 @@ class ClientIpTest extends TestCase
     private const EDGE = '3.172.97.67';
     private const VIA = '1.1 9b182b915a79bd3b98c9603148227f9e.cloudfront.net (CloudFront)';
 
-    private const HTTP_API = 'abc123.execute-api.eu-west-1.amazonaws.com';
+    private const API_GATEWAY = 'abc123.execute-api.eu-west-1.amazonaws.com';
     private const FUNCTION_URL = 'abc123.lambda-url.eu-west-1.on.aws';
 
     protected function setUp(): void
@@ -55,31 +55,46 @@ class ClientIpTest extends TestCase
 
     public function testHttpApi(): void
     {
-        foreach ([self::HTTP_API, 'app.example.com'] as $host) {
+        foreach ([self::API_GATEWAY, 'app.example.com'] as $host) {
             $this->assertSame(self::CLIENT, $this->ip($host, self::CLIENT, '1.2.3.4, ' . self::CLIENT));
         }
     }
 
-    public function testHttpApiBehindCloudFront(): void
+    public function testApiGatewayBehindCloudFront(): void
     {
-        $forwardedFor = '1.2.3.4, ' . self::CLIENT . ', ' . self::CLOUDFRONT;
+        foreach ([self::CLIENT, self::CLIENT_IPV6] as $client) {
+            $forwardedFor = "1.2.3.4, $client, " . self::CLOUDFRONT;
 
-        $this->assertSame(self::CLIENT, $this->ip(self::HTTP_API, self::CLIENT, $forwardedFor, self::VIA));
-        $this->assertSame(self::CLIENT_IPV6, $this->ip(self::HTTP_API, self::CLIENT_IPV6, '1.2.3.4, ' . self::CLIENT_IPV6 . ', ' . self::CLOUDFRONT, self::VIA));
-        // API Gateway documents the source IP as the one of the TCP connection, which would be CloudFront's
-        $this->assertSame(self::CLIENT, $this->ip(self::HTTP_API, self::CLOUDFRONT, $forwardedFor, self::VIA));
-        // The client also forges the header that tells how many times the request went through CloudFront
-        $this->assertSame(self::CLIENT, $this->ip(self::HTTP_API, self::CLOUDFRONT, $forwardedFor, self::VIA . ', ' . self::VIA));
+            // The second one is a client that also forges the Via header
+            foreach ([self::VIA, '1.1 a (CloudFront), ' . self::VIA] as $via) {
+                $this->assertSame($client, $this->ip(self::API_GATEWAY, $client, $forwardedFor, $via, "$client:52827"));
+                $this->assertSame($client, $this->restIp($client, $forwardedFor, $via, "$client:52827"));
+            }
+        }
+    }
+
+    public function testClientsCannotPretendToBeCloudFrontOnAnHttpApi(): void
+    {
+        $this->assertSame(self::CLIENT, $this->ip(self::API_GATEWAY, self::CLIENT, '1.2.3.4, ' . self::CLIENT, self::VIA . ', ' . self::VIA, '1.2.3.4:52827'));
     }
 
     public function testRestApi(): void
     {
-        // Regional
         $this->assertSame(self::CLIENT, $this->restIp(self::CLIENT, '1.2.3.4, ' . self::CLIENT));
-        $this->assertSame(self::CLIENT, $this->restIp(self::CLOUDFRONT, '1.2.3.4, ' . self::CLIENT . ', ' . self::CLOUDFRONT, self::VIA));
-        // Edge-optimized
+    }
+
+    public function testEdgeOptimizedRestApi(): void
+    {
         $this->assertSame(self::CLIENT, $this->restIp(self::CLIENT, '1.2.3.4, ' . self::CLIENT . ', ' . self::EDGE, self::VIA));
-        $this->assertSame(self::CLIENT, $this->restIp(self::CLOUDFRONT, '1.2.3.4, ' . self::CLIENT . ', ' . self::CLOUDFRONT . ', ' . self::EDGE, self::VIA . ', ' . self::VIA));
+    }
+
+    public function testEdgeOptimizedRestApiBehindCloudFront(): void
+    {
+        $forwardedFor = '1.2.3.4, ' . self::CLIENT . ', ' . self::CLOUDFRONT . ', ' . self::EDGE;
+
+        $this->assertSame(self::CLIENT, $this->restIp(self::CLOUDFRONT, $forwardedFor, self::VIA . ', ' . self::VIA));
+        // The client also forges the Via header
+        $this->assertSame(self::CLIENT, $this->restIp(self::CLOUDFRONT, $forwardedFor, '1.1 a (CloudFront), ' . self::VIA . ', ' . self::VIA));
     }
 
     public function testFunctionUrl(): void
@@ -99,7 +114,7 @@ class ClientIpTest extends TestCase
 
     public function testClientsCannotPretendToBeCloudFrontOnACustomDomain(): void
     {
-        $this->assertSame(self::CLIENT, $this->ip('app.example.com', self::CLIENT, '1.2.3.4, ' . self::CLIENT, self::VIA, '1.2.3.4:52827'));
+        $this->assertSame(self::CLIENT, $this->ip('app.example.com', self::CLIENT, '1.2.3.4, ' . self::CLIENT, self::VIA . ', ' . self::VIA, '1.2.3.4:52827'));
     }
 
     public function testFunctionRuntime(): void
@@ -134,9 +149,9 @@ class ClientIpTest extends TestCase
         return $this->send($host, ['http' => ['sourceIp' => $sourceIp]], $forwardedFor, $via, $viewerAddress);
     }
 
-    private function restIp(string $sourceIp, string $forwardedFor, ?string $via = null): string
+    private function restIp(string $sourceIp, string $forwardedFor, ?string $via = null, ?string $viewerAddress = null): string
     {
-        return $this->send(self::HTTP_API, ['identity' => ['sourceIp' => $sourceIp]], $forwardedFor, $via);
+        return $this->send(self::API_GATEWAY, ['identity' => ['sourceIp' => $sourceIp]], $forwardedFor, $via, $viewerAddress);
     }
 
     private function send(string $host, array $requestContext, string $forwardedFor, ?string $via = null, ?string $viewerAddress = null): string
