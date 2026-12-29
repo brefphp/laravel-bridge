@@ -81,6 +81,8 @@ class ClientIpTest extends TestCase
     public function testRestApi(): void
     {
         $this->assertSame(self::CLIENT, $this->restIp(self::CLIENT, '1.2.3.4, ' . self::CLIENT));
+        // The client forges everything that CloudFront and an edge-optimized API would add
+        $this->assertSame(self::CLIENT, $this->restIp(self::CLIENT, '1.2.3.4, ' . self::CLIENT . ', ' . self::CLIENT, self::VIA . ', ' . self::VIA));
     }
 
     public function testEdgeOptimizedRestApi(): void

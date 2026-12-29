@@ -73,9 +73,10 @@ class UseVerifiedClientIp
             && preg_match('/\.amazonaws\.com$/iD', (string) $host) === 1
         ) {
             $addresses = array_map('trim', explode(',', (string) $request->headers->get('X-Forwarded-For')));
-            $client = array_slice($addresses, -3, 1)[0];
+            [$client, $previous, $last] = array_pad(array_slice($addresses, -3), 3, null);
 
-            if (count($addresses) >= 3 && $addresses[count($addresses) - 2] === $sourceIp && filter_var($client, FILTER_VALIDATE_IP)) {
+            // Regional APIs called directly always add the source IP last
+            if ($previous === $sourceIp && $last !== $sourceIp && filter_var($client, FILTER_VALIDATE_IP)) {
                 return $client;
             }
         }
