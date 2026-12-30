@@ -90,7 +90,7 @@ class BrefServiceProvider extends ServiceProvider
         $this->app[Kernel::class]->pushMiddleware(Http\Middleware\ServeStaticAssets::class);
 
         if (isset($_SERVER['LAMBDA_TASK_ROOT'])) {
-            $this->registerForwardedHostMiddleware($this->app[Kernel::class]);
+            $this->registerForwardedHeadersMiddleware($this->app[Kernel::class]);
         }
 
         if ($this->app->runningInConsole()) {
@@ -314,16 +314,20 @@ class BrefServiceProvider extends ServiceProvider
     }
 
     /**
-     * Right after TrustProxies: the middleware needs the proxies it trusted,
-     * and the global middleware of the application must not see the headers it removes.
+     * Right after TrustProxies: the middlewares need the proxies it trusted,
+     * and the global middleware of the application must not see the headers they remove or replace.
      */
-    private function registerForwardedHostMiddleware(Kernel $kernel): void
+    private function registerForwardedHeadersMiddleware(Kernel $kernel): void
     {
+        $forwardedHeadersMiddleware = [
+            Http\Middleware\IgnoreForwardedHostOnCustomDomains::class,
+            Http\Middleware\UseVerifiedClientIp::class,
+        ];
         $middleware = method_exists($kernel, 'getGlobalMiddleware') ? $kernel->getGlobalMiddleware() : [];
 
         foreach ($middleware as $index => $class) {
             if (is_a($class, TrustProxies::class, true) && method_exists($kernel, 'setGlobalMiddleware')) {
-                array_splice($middleware, $index + 1, 0, [Http\Middleware\IgnoreForwardedHostOnCustomDomains::class]);
+                array_splice($middleware, $index + 1, 0, $forwardedHeadersMiddleware);
                 $kernel->setGlobalMiddleware($middleware);
 
                 return;
@@ -331,6 +335,8 @@ class BrefServiceProvider extends ServiceProvider
         }
 
         // Laravel 10 can't insert a global middleware after another one
-        $kernel->pushMiddleware(Http\Middleware\IgnoreForwardedHostOnCustomDomains::class);
+        foreach ($forwardedHeadersMiddleware as $class) {
+            $kernel->pushMiddleware($class);
+        }
     }
 }
