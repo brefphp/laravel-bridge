@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 * `Bref\LaravelBridge\Http\HttpHandler` (the Laravel kernel run without Octane, undocumented): use PHP-FPM or Octane. It could not send streamed responses or files (`response()->stream()`, `response()->download()`).
 
+### Security
+* A client could choose the IP address returned by `$request->ip()` by sending an `X-Forwarded-For` header, for example to bypass Laravel's login rate limiting or an IP allowlist. When Bref's default trusted proxies apply, `X-Forwarded-For` is now replaced with the client IP address that AWS provides, with and without CloudFront. On Function URLs, anyone who calls the AWS domain of the application directly, instead of CloudFront, can still choose their IP address: set `BREF_ORIGIN_SECRET` to block these requests.
+* If another proxy (e.g. Cloudflare) calls API Gateway or a Function URL, `$request->ip()` now returns the IP address of that proxy, because anyone can pretend to be the proxy: configure your trusted proxies (with PHP-FPM, the list must also include `127.0.0.1`). It also returns the IP address of CloudFront behind a CloudFront distribution that calls an edge-optimized REST API, or that calls a Function URL without forwarding the `CloudFront-Viewer-Address` header (Lift forwards it).
+* Applications that configure their trusted proxies themselves are not affected by this change. If they trust every IP address, clients can still choose their IP address.
+
 ### Fixed
 * Failed jobs are stored again (e.g. in the `failed_jobs` table) when `bref.log_jobs` is `false`.
 * A queued job that ran past its timeout was failed with `MaxAttemptsExceededException` ("has been attempted too many times"), even on its first attempt. Like Laravel's own worker, it is now failed with `TimeoutExceededException` ("has timed out"), which extends it.

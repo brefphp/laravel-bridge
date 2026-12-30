@@ -8,6 +8,7 @@ use Bref\Context\Context;
 use Bref\Event\Http\HttpRequestEvent;
 use Bref\LaravelBridge\BrefServiceProvider;
 use Bref\LaravelBridge\Http\Middleware\IgnoreForwardedHostOnCustomDomains;
+use Bref\LaravelBridge\Http\Middleware\UseVerifiedClientIp;
 use Bref\LaravelBridge\Http\SymfonyRequestBridge;
 use Bref\LaravelBridge\Tests\TestCase;
 use Illuminate\Contracts\Http\Kernel;
@@ -90,7 +91,7 @@ class ForwardedHostTest extends TestCase
         $middleware = $kernel->getGlobalMiddleware();
         $position = array_search(TrustProxies::class, $middleware, true);
 
-        $this->assertSame(IgnoreForwardedHostOnCustomDomains::class, $middleware[$position + 1]);
+        $this->assertSame([IgnoreForwardedHostOnCustomDomains::class, UseVerifiedClientIp::class], array_slice($middleware, $position + 1, 2));
     }
 
     public function testTheTrustedProxiesOfTheConfigurationAreKept(): void
